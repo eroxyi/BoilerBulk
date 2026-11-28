@@ -106,7 +106,13 @@ cmake --build build
 ### 4. Run the Application
 
 ```bash
-./build/meal_planner
+./build/BoilerBulk
+```
+
+Or execute via the daily runner script:
+
+```bash
+./scripts/run_daily.sh
 ```
 
 ## Configuration
@@ -115,18 +121,27 @@ The application uses JSON files to separate user-specific settings from the prog
 
 ### User Profile
 
-The user profile stores nutritional targets and meal planning preferences.
+The user profile stores nutritional targets and meal planning preferences. BoilerBulk searches for the configuration at `~/.config/dining-planner/profile.json` or `data/profile.json`.
 
-Example:
+You can generate your profile automatically using the provided setup script:
+
+```bash
+# Interactive profile configuration:
+./scripts/setup_profile.sh
+
+# Non-interactive CLI configuration:
+./scripts/setup_profile.sh --weight-kg 75 --goal bulk
+./scripts/setup_profile.sh --weight-lbs 170 --goal cut --calories 2100 --protein 170
+```
+
+Profile format:
 
 ```json
 {
   "weight_kg": 75,
   "goal": "bulk",
-  "daily_calorie_target": 2800,
-  "daily_protein_target_g": 150,
-  "optimization_mode": "balanced",
-  "dietary_restrictions": []
+  "calorie_target": 2800,
+  "protein_target": 150
 }
 ```
 
@@ -159,7 +174,15 @@ Example:
 
 ### External Food Log
 
-The external food log records nutritional intake from sources outside the dining courts.
+The external food log records nutritional intake from sources outside the dining courts. BoilerBulk searches for the configuration at `~/.config/dining-planner/external_food.json` or `data/external_food.json`.
+
+You can log external foods interactively during setup when running:
+
+```bash
+./scripts/setup_profile.sh
+```
+
+You will be asked if you would like to log any external foods (e.g. protein shakes, Greek yogurt).
 
 Example:
 
@@ -194,6 +217,35 @@ The plan may include:
 - Estimated calories and protein per meal.
 - Daily nutritional totals.
 - Remaining calorie and protein targets.
+
+## Daily Automation (Cron)
+
+To have BoilerBulk run automatically every morning, use the provided cron management script:
+
+```bash
+# Install cronjob to run at 7:00 AM every morning (default):
+./scripts/setup_cron.sh
+
+# Install with a custom morning time (e.g., 8:15 AM):
+./scripts/setup_cron.sh --time 08:15
+
+# Check if the cronjob is active:
+./scripts/setup_cron.sh --status
+
+# Remove the cronjob:
+./scripts/setup_cron.sh --remove
+```
+
+The cronjob runs `scripts/run_daily.sh`, which:
+- Automatically locates and builds the application if needed.
+- Fetches the daily menus and generates `output/daily_plan.txt`.
+- Logs timestamped execution status to `output/cron.log`.
+
+Alternatively, you can manually add the entry to your user crontab (`crontab -e`):
+
+```cron
+0 7 * * * /bin/bash /path/to/BoilerBulk/scripts/run_daily.sh >/dev/null 2>&1
+```
 
 ## Privacy
 

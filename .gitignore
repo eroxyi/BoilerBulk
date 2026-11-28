@@ -11,6 +11,7 @@ Makefile
 *.out
 
 output/daily_plan.txt
+output/*.log
 
 config/user_profile.json
 config/class_schedule.json
