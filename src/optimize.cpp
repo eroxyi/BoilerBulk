@@ -3,6 +3,7 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <set>
 
 namespace {
 
@@ -164,6 +165,8 @@ DayPlan planCourt(const std::string &court, const CourtMenu &menu,
   plan.reached = reached;
   for (size_t m = 0; m < tables.size(); ++m) {
     plan.meals[meals[m]] = backtrackMeal(tables[m], budget[m]);
+    if (!plan.meals[meals[m]].empty())
+      plan.mealCourts[meals[m]] = court;
     for (const auto &[item, s] : plan.meals[meals[m]]) {
       plan.protein += item.protein * s;
       plan.calories += item.calories * s;
@@ -196,10 +199,116 @@ std::optional<DayPlan> planBestCourt(const CourtMenus &courts,
   return best;
 }
 
+std::optional<DayPlan> planOptimalDay(const CourtMenus &courts,
+                                      const std::vector<std::string> &meals,
+                                      const Profile &profile) {
+  if (meals.empty() || courts.empty())
+    return std::nullopt;
+
+  const int maxCal = profile.maxCalories();
+  static const std::vector<PlanItem> kEmpty;
+
+  struct Option {
+    std::string court;
+    MealTable table;
+  };
+
+  std::vector<std::vector<Option>> mealOptions(meals.size());
+  std::vector<std::vector<double>> combinedFrontiers(meals.size());
+  std::vector<std::vector<int>> chosenCourt(meals.size());
+
+  for (size_t m = 0; m < meals.size(); ++m) {
+    const std::string &meal = meals[m];
+    auto &options = mealOptions[m];
+    for (const auto &[court, menu] : courts) {
+      auto it = menu.find(meal);
+      if (it != menu.end() && !it->second.empty())
+        options.push_back({court, solveMeal(it->second, maxCal)});
+    }
+    if (options.empty())
+      options.push_back({"", solveMeal(kEmpty, maxCal)});
+
+    std::vector<double> frontier(maxCal + 1, 0.0);
+    std::vector<int> courtIdx(maxCal + 1, 0);
+
+    for (int c = 0; c <= maxCal; ++c) {
+      double bestP = -1.0;
+      int bestI = 0;
+      for (size_t i = 0; i < options.size(); ++i) {
+        double p = options[i].table.frontier()[c];
+        if (p > bestP) {
+          bestP = p;
+          bestI = static_cast<int>(i);
+        }
+      }
+      frontier[c] = bestP;
+      courtIdx[c] = bestI;
+    }
+
+    combinedFrontiers[m] = std::move(frontier);
+    chosenCourt[m] = std::move(courtIdx);
+  }
+
+  std::vector<double> F = combinedFrontiers[0];
+  std::vector<std::vector<int>> splits(meals.size());
+  for (size_t m = 1; m < meals.size(); ++m)
+    F = convolve(F, combinedFrontiers[m], splits[m], maxCal);
+
+  int target = 0;
+  double bestCost = planCost(profile, F[0], 0);
+  for (int c = 1; c <= maxCal; ++c) {
+    double cost = planCost(profile, F[c], c);
+    if (cost < bestCost - kEps) {
+      bestCost = cost;
+      target = c;
+    }
+  }
+
+  bool reached = F[target] >= profile.remainingProteinTarget - kEps;
+
+  std::vector<int> budget(meals.size(), 0);
+  int c = target;
+  for (size_t m = meals.size() - 1; m >= 1; --m) {
+    int upTo = splits[m][c];
+    budget[m] = c - upTo;
+    c = upTo;
+  }
+  budget[0] = c;
+
+  DayPlan plan;
+  plan.reached = reached;
+  std::set<std::string> usedCourts;
+
+  for (size_t m = 0; m < meals.size(); ++m) {
+    int optIdx = chosenCourt[m][budget[m]];
+    const Option &opt = mealOptions[m][optIdx];
+    plan.meals[meals[m]] = backtrackMeal(opt.table, budget[m]);
+    if (!plan.meals[meals[m]].empty() && !opt.court.empty()) {
+      plan.mealCourts[meals[m]] = opt.court;
+      usedCourts.insert(opt.court);
+    }
+    for (const auto &[item, s] : plan.meals[meals[m]]) {
+      plan.protein += item.protein * s;
+      plan.calories += item.calories * s;
+    }
+  }
+
+  if (usedCourts.size() == 1) {
+    plan.court = *usedCourts.begin();
+  } else if (usedCourts.size() > 1) {
+    plan.court = "Multiple Courts";
+  } else {
+    plan.court = "None";
+  }
+
+  plan.cost = planCost(profile, plan.protein, plan.calories);
+  return plan;
+}
+
 void printPlan(std::ostream &os, const DayPlan &plan,
                const std::vector<std::string> &meals,
                const Profile &profile) {
-  os << "\n----- Best court: " << plan.court << " ("
+  os << "\n----- Plan: " << plan.court << " ("
      << goalName(profile.goal) << ") -----\n";
 
   if (!profile.externalFoods.empty()) {
@@ -220,8 +329,16 @@ void printPlan(std::ostream &os, const DayPlan &plan,
        << "g protein; showing best trade-off)\n";
 
   for (const std::string &meal : meals) {
-    os << "\n=== " << meal << " ===\n";
-    const Servings &s = plan.meals.at(meal);
+    auto mit = plan.meals.find(meal);
+    if (mit == plan.meals.end())
+      continue;
+    const Servings &s = mit->second;
+    auto cit = plan.mealCourts.find(meal);
+    std::string courtName;
+    if (cit != plan.mealCourts.end() && !cit->second.empty())
+      courtName = " [" + cit->second + "]";
+
+    os << "\n=== " << meal << courtName << " ===\n";
     if (s.empty())
       os << "(nothing)\n";
     for (const auto &[item, n] : s)

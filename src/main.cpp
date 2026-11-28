@@ -241,7 +241,7 @@ int main(int argc, char **argv) {
         byCourt[court][meal].push_back({id, n.name, n.protein, n.calories});
       }
 
-  if (auto plan = planBestCourt(byCourt, kMeals, profile)) {
+  if (auto plan = planOptimalDay(byCourt, kMeals, profile)) {
     printPlan(*plan, kMeals, profile);
     fs::create_directories("output");
     savePlan("output/daily_plan.txt", *plan, kMeals, profile);

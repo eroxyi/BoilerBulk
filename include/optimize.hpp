@@ -21,6 +21,7 @@ using Servings = std::vector<std::pair<PlanItem, int>>;
 
 struct DayPlan {
   std::string court;
+  std::map<std::string, std::string> mealCourts;
   bool reached = false;
   double protein = 0.0;
   int calories = 0;
@@ -112,6 +113,10 @@ struct Profile {
 std::optional<DayPlan> planBestCourt(const CourtMenus &courts,
                                      const std::vector<std::string> &meals,
                                      const Profile &profile);
+
+std::optional<DayPlan> planOptimalDay(const CourtMenus &courts,
+                                      const std::vector<std::string> &meals,
+                                      const Profile &profile);
 
 void printPlan(std::ostream &os, const DayPlan &plan,
                const std::vector<std::string> &meals,
