@@ -48,6 +48,7 @@ struct Profile {
   int calorieTarget = 0;
   double proteinTarget = 0.0;
 
+  // what's been eaten outside the dining courts, and what's left for them
   int externalCalories = 0;
   double externalProtein = 0.0;
   int remainingCalorieTarget = 0;
@@ -55,26 +56,18 @@ struct Profile {
   std::vector<ExternalFood> externalFoods;
 
   static double kcalPerKg(Goal g) {
-    switch (g) {
-    case Goal::Cut:
+    if (g == Goal::Cut)
       return 27.0;
-    case Goal::Maintain:
-      return 33.0;
-    case Goal::Bulk:
+    if (g == Goal::Bulk)
       return 38.0;
-    }
     return 33.0;
   }
 
   static double proteinPerKg(Goal g) {
-    switch (g) {
-    case Goal::Cut:
+    if (g == Goal::Cut)
       return 2.2;
-    case Goal::Maintain:
-      return 1.8;
-    case Goal::Bulk:
+    if (g == Goal::Bulk)
       return 2.0;
-    }
     return 1.8;
   }
 
@@ -90,6 +83,8 @@ struct Profile {
     recalculateRemaining();
   }
 
+  // Fill in any missing targets from weight and goal. Returns false if there
+  // isn't enough info to do that.
   bool resolve() {
     if ((calorieTarget <= 0 || proteinTarget <= 0.0) && weightKg <= 0.0)
       return false;
@@ -101,11 +96,13 @@ struct Profile {
     return true;
   }
 
+  // Upper bound on the daily calories the planner will consider.
   int maxCalories() const {
     int byWeight = weightKg > 0.0
                        ? static_cast<int>(std::ceil(kCaloriesPerKg * weightKg))
                        : kDefaultMaxCalories;
-    int byTarget = static_cast<int>(std::ceil(kTargetHeadroom * remainingCalorieTarget));
+    int byTarget =
+        static_cast<int>(std::ceil(kTargetHeadroom * remainingCalorieTarget));
     return std::max(byWeight, byTarget);
   }
 };
@@ -119,12 +116,10 @@ std::optional<DayPlan> planOptimalDay(const CourtMenus &courts,
                                       const Profile &profile);
 
 void printPlan(std::ostream &os, const DayPlan &plan,
-               const std::vector<std::string> &meals,
-               const Profile &profile);
+               const std::vector<std::string> &meals, const Profile &profile);
 
 void printPlan(const DayPlan &plan, const std::vector<std::string> &meals,
                const Profile &profile);
 
 void savePlan(const std::string &path, const DayPlan &plan,
-              const std::vector<std::string> &meals,
-              const Profile &profile);
+              const std::vector<std::string> &meals, const Profile &profile);

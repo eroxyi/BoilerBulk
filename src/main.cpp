@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -12,51 +13,31 @@
 namespace {
 
 namespace fs = std::filesystem;
+using json = nlohmann::json;
 
 constexpr const char *kAppName = "dining-planner";
 constexpr const char *kConfigFile = "profile.json";
 constexpr const char *kExternalFoodFile = "external_food.json";
 
-fs::path configPath() {
+// Look in $XDG_CONFIG_HOME, then ~/.config, then ./data. If nothing exists
+// yet, fall back to the bare filename in the current directory.
+fs::path findConfig(const char *file) {
+  std::vector<fs::path> candidates;
+
   const char *xdg = std::getenv("XDG_CONFIG_HOME");
-  if (xdg && *xdg) {
-    fs::path p = fs::path(xdg) / kAppName / kConfigFile;
-    if (fs::exists(p))
-      return p;
-  }
+  if (xdg && *xdg)
+    candidates.push_back(fs::path(xdg) / kAppName / file);
 
   const char *home = std::getenv("HOME");
-  if (home && *home) {
-    fs::path p = fs::path(home) / ".config" / kAppName / kConfigFile;
+  if (home && *home)
+    candidates.push_back(fs::path(home) / ".config" / kAppName / file);
+
+  candidates.push_back(fs::path("data") / file);
+
+  for (const fs::path &p : candidates)
     if (fs::exists(p))
       return p;
-  }
-
-  if (fs::exists(fs::path("data") / kConfigFile))
-    return fs::path("data") / kConfigFile;
-
-  return fs::path(kConfigFile);
-}
-
-fs::path externalFoodPath() {
-  const char *xdg = std::getenv("XDG_CONFIG_HOME");
-  if (xdg && *xdg) {
-    fs::path p = fs::path(xdg) / kAppName / kExternalFoodFile;
-    if (fs::exists(p))
-      return p;
-  }
-
-  const char *home = std::getenv("HOME");
-  if (home && *home) {
-    fs::path p = fs::path(home) / ".config" / kAppName / kExternalFoodFile;
-    if (fs::exists(p))
-      return p;
-  }
-
-  if (fs::exists(fs::path("data") / kExternalFoodFile))
-    return fs::path("data") / kExternalFoodFile;
-
-  return fs::path(kExternalFoodFile);
+  return file;
 }
 
 bool parseGoal(const std::string &g, Goal &out) {
@@ -71,76 +52,60 @@ bool parseGoal(const std::string &g, Goal &out) {
   return true;
 }
 
-bool parseFoodItem(const nlohmann::json &item, ExternalFood &food) {
-  if (!item.is_object())
+bool positive(const json &v) { return v.is_number() && v.get<double>() > 0.0; }
+
+double numberOr(const json &j, const char *key, double fallback) {
+  if (j.contains(key) && j[key].is_number())
+    return j[key].get<double>();
+  return fallback;
+}
+
+// Reads one {"name", "calories", "protein_g", "quantity"} entry.
+bool parseFoodItem(const json &item, ExternalFood &food) {
+  if (!item.is_object() || !item.contains("name") || !item["name"].is_string())
     return false;
 
-  if (item.contains("name") && item["name"].is_string())
-    food.name = item["name"].get<std::string>();
-  else if (item.contains("item") && item["item"].is_string())
-    food.name = item["item"].get<std::string>();
-  else
-    return false;
-
-  if (item.contains("calories") && item["calories"].is_number())
-    food.calories = static_cast<int>(std::lround(item["calories"].get<double>()));
-  else if (item.contains("kcal") && item["kcal"].is_number())
-    food.calories = static_cast<int>(std::lround(item["kcal"].get<double>()));
-  else
-    food.calories = 0;
-
-  if (item.contains("protein_g") && item["protein_g"].is_number())
-    food.protein = item["protein_g"].get<double>();
-  else if (item.contains("protein") && item["protein"].is_number())
-    food.protein = item["protein"].get<double>();
-  else
-    food.protein = 0.0;
-
-  if (item.contains("quantity") && item["quantity"].is_number())
-    food.quantity = static_cast<int>(std::lround(item["quantity"].get<double>()));
-  else if (item.contains("servings") && item["servings"].is_number())
-    food.quantity = static_cast<int>(std::lround(item["servings"].get<double>()));
-  else
-    food.quantity = 1;
-
+  food.name = item["name"].get<std::string>();
+  food.calories = static_cast<int>(std::lround(numberOr(item, "calories", 0)));
+  food.protein = numberOr(item, "protein_g", 0.0);
+  food.quantity = static_cast<int>(std::lround(numberOr(item, "quantity", 1)));
   if (food.quantity <= 0)
     food.quantity = 1;
-
   return true;
 }
 
-bool loadExternalFoods(const fs::path &path, Profile &p) {
-  if (!fs::exists(path))
-    return true;
+void addFoods(const json &list, Profile &p) {
+  if (!list.is_array())
+    return;
+  for (const auto &entry : list) {
+    ExternalFood food;
+    if (parseFoodItem(entry, food))
+      p.addExternalFood(food);
+  }
+}
 
+// The file is either a bare list of foods or {"foods": [...]}.
+bool loadExternalFoods(const fs::path &path, Profile &p) {
   std::ifstream in(path);
   if (!in)
     return false;
 
-  nlohmann::json j = nlohmann::json::parse(in, nullptr, false);
+  json j = json::parse(in, nullptr, false);
   if (j.is_discarded()) {
     std::cerr << path.string() << ": not valid JSON\n";
     return false;
   }
 
-  if (j.is_array()) {
-    for (const auto &elem : j) {
-      ExternalFood food;
-      if (parseFoodItem(elem, food))
-        p.addExternalFood(food);
-    }
-  } else if (j.is_object()) {
-    for (const auto &[key, v] : j.items()) {
-      if ((key == "foods" || key == "external_foods") && v.is_array()) {
-        for (const auto &elem : v) {
-          ExternalFood food;
-          if (parseFoodItem(elem, food))
-            p.addExternalFood(food);
-        }
-      }
-    }
-  }
+  if (j.is_array())
+    addFoods(j, p);
+  else if (j.is_object() && j.contains("foods"))
+    addFoods(j["foods"], p);
   return true;
+}
+
+bool badValue(const fs::path &path, const std::string &key) {
+  std::cerr << path.string() << ": invalid value for \"" << key << "\"\n";
+  return false;
 }
 
 bool loadProfile(const fs::path &path, Profile &p) {
@@ -152,44 +117,33 @@ bool loadProfile(const fs::path &path, Profile &p) {
     return false;
   }
 
-  nlohmann::json j = nlohmann::json::parse(in, nullptr, false);
+  json j = json::parse(in, nullptr, false);
   if (j.is_discarded() || !j.is_object()) {
     std::cerr << path.string() << ": not a valid JSON object\n";
     return false;
   }
 
   for (const auto &[key, v] : j.items()) {
-    bool ok = true;
     if (key == "weight_kg") {
-      ok = v.is_number() && v.get<double>() > 0.0;
-      if (ok)
-        p.weightKg = v.get<double>();
+      if (!positive(v))
+        return badValue(path, key);
+      p.weightKg = v.get<double>();
     } else if (key == "goal") {
-      ok = v.is_string() && parseGoal(v.get<std::string>(), p.goal);
+      if (!v.is_string() || !parseGoal(v.get<std::string>(), p.goal))
+        return badValue(path, key);
     } else if (key == "calorie_target") {
-      ok = v.is_number() && v.get<double>() > 0.0;
-      if (ok)
-        p.calorieTarget = static_cast<int>(std::lround(v.get<double>()));
+      if (!positive(v))
+        return badValue(path, key);
+      p.calorieTarget = static_cast<int>(std::lround(v.get<double>()));
     } else if (key == "protein_target") {
-      ok = v.is_number() && v.get<double>() > 0.0;
-      if (ok)
-        p.proteinTarget = v.get<double>();
-    } else if (key == "foods" || key == "external_foods") {
-      if (v.is_array()) {
-        for (const auto &elem : v) {
-          ExternalFood food;
-          if (parseFoodItem(elem, food))
-            p.addExternalFood(food);
-        }
-      }
+      if (!positive(v))
+        return badValue(path, key);
+      p.proteinTarget = v.get<double>();
+    } else if (key == "foods") {
+      addFoods(v, p);
     } else {
       std::cerr << path.string() << ": ignoring unknown key \"" << key
                 << "\"\n";
-      continue;
-    }
-    if (!ok) {
-      std::cerr << path.string() << ": invalid value for \"" << key << "\"\n";
-      return false;
     }
   }
 
@@ -202,27 +156,24 @@ bool loadProfile(const fs::path &path, Profile &p) {
   return true;
 }
 
-}
+} // namespace
 
 int main(int argc, char **argv) {
-  fs::path path = configPath();
-  fs::path extPath = externalFoodPath();
-
-  if (argc > 1) {
-    path = argv[1];
-  }
-  if (argc > 2) {
-    extPath = argv[2];
-  }
   if (argc > 3) {
-    std::cerr << "Usage: " << argv[0] << " [profile.json] [external_food.json]\n";
+    std::cerr << "Usage: " << argv[0]
+              << " [profile.json] [external_food.json]\n";
     return 1;
   }
+
+  fs::path path = argc > 1 ? fs::path(argv[1]) : findConfig(kConfigFile);
+  fs::path extPath =
+      argc > 2 ? fs::path(argv[2]) : findConfig(kExternalFoodFile);
 
   Profile profile;
   if (!loadProfile(path, profile))
     return 1;
 
+  // don't load the profile twice if both args point at the same file
   std::error_code ec;
   if (fs::exists(extPath) && !fs::equivalent(path, extPath, ec)) {
     if (!loadExternalFoods(extPath, profile))
@@ -233,6 +184,7 @@ int main(int argc, char **argv) {
   MealMenus menus;
   fetchAll(cache, menus);
 
+  // regroup as court -> meal -> items for the planner
   CourtMenus byCourt;
   for (const auto &[meal, items] : menus)
     for (const auto &[id, courts] : items)

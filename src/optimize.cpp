@@ -10,9 +10,12 @@ namespace {
 constexpr int kMaxServings = 4;
 constexpr double kEps = 1e-9;
 
+// cost of each missing gram of protein vs. each calorie off target
 constexpr double kProteinWeight = 1.0;
 constexpr double kCalorieWeight = 0.1;
 constexpr double kMaintainBand = 0.05;
+
+const std::vector<PlanItem> kNoItems;
 
 struct Chunk {
   const PlanItem *item;
@@ -21,6 +24,8 @@ struct Chunk {
   int calories;
 };
 
+// Knapsack table for one meal: dp[j][c] is the most protein you can get from
+// the first j chunks using at most c calories.
 struct MealTable {
   std::vector<Chunk> chunks;
   std::vector<std::vector<double>> dp;
@@ -29,6 +34,9 @@ struct MealTable {
 
 MealTable solveMeal(const std::vector<PlanItem> &items, int maxCal) {
   MealTable t;
+
+  // Split each item's servings into chunks of 1, 2, 4, ... so this stays a
+  // plain 0/1 knapsack.
   for (const PlanItem &item : items) {
     int remaining = kMaxServings;
     for (int k = 1; remaining > 0; k *= 2) {
@@ -54,24 +62,29 @@ MealTable solveMeal(const std::vector<PlanItem> &items, int maxCal) {
   return t;
 }
 
+// Walk the table backwards to find which items make up the best meal that
+// fits in `budget` calories.
 Servings backtrackMeal(const MealTable &t, int budget) {
-  std::map<std::string, std::pair<PlanItem, int>> acc;
+  std::map<std::string, std::pair<PlanItem, int>> picked;
   int c = budget;
   for (size_t j = t.chunks.size(); j >= 1; --j) {
     if (t.dp[j][c] != t.dp[j - 1][c]) {
       const Chunk &ch = t.chunks[j - 1];
-      auto &entry = acc[ch.item->id];
+      auto &entry = picked[ch.item->id];
       entry.first = *ch.item;
       entry.second += ch.servings;
       c -= ch.calories;
     }
   }
+
   Servings out;
-  for (auto &[id, e] : acc)
-    out.push_back(e);
+  for (auto &[id, entry] : picked)
+    out.push_back(entry);
   return out;
 }
 
+// Best protein for every calorie total when splitting calories between two
+// frontiers. split[c] remembers how many of those calories went to A.
 std::vector<double> convolve(const std::vector<double> &A,
                              const std::vector<double> &B,
                              std::vector<int> &split, int maxCal) {
@@ -79,29 +92,29 @@ std::vector<double> convolve(const std::vector<double> &A,
   split.assign(maxCal + 1, 0);
   for (int c = 0; c <= maxCal; ++c) {
     double best = -1.0;
-    int bestC1 = 0;
     for (int c1 = 0; c1 <= c; ++c1) {
       double v = A[c1] + B[c - c1];
       if (v > best) {
         best = v;
-        bestC1 = c1;
+        split[c] = c1;
       }
     }
     R[c] = best;
-    split[c] = bestC1;
   }
   return R;
 }
 
+// How far calories are from where the goal wants them. Going over doesn't
+// count when bulking, going under doesn't count when cutting.
 double calorieDeviation(const Profile &p, int c) {
-  const double T = p.remainingCalorieTarget;
+  const double target = p.remainingCalorieTarget;
   switch (p.goal) {
   case Goal::Cut:
-    return std::max(0.0, c - T);
+    return std::max(0.0, c - target);
   case Goal::Bulk:
-    return std::max(0.0, T - c);
+    return std::max(0.0, target - c);
   case Goal::Maintain:
-    return std::max(0.0, std::abs(c - T) - kMaintainBand * T);
+    return std::max(0.0, std::abs(c - target) - kMaintainBand * target);
   }
   return 0.0;
 }
@@ -123,56 +136,86 @@ const char *goalName(Goal g) {
   return "";
 }
 
-DayPlan planCourt(const std::string &court, const CourtMenu &menu,
-                  const std::vector<std::string> &meals,
-                  const Profile &profile) {
-  static const std::vector<PlanItem> kEmpty;
-  const int maxCal = profile.maxCalories();
+// Merge the per-meal frontiers into one for the whole day. splits[m] records
+// how calories were divided at each step so we can unwind it later.
+std::vector<double>
+combineMeals(const std::vector<std::vector<double>> &frontiers,
+             std::vector<std::vector<int>> &splits, int maxCal) {
+  splits.assign(frontiers.size(), std::vector<int>());
+  std::vector<double> F = frontiers[0];
+  for (size_t m = 1; m < frontiers.size(); ++m)
+    F = convolve(F, frontiers[m], splits[m], maxCal);
+  return F;
+}
 
-  std::vector<MealTable> tables;
-  for (const std::string &meal : meals) {
-    auto it = menu.find(meal);
-    tables.push_back(solveMeal(it == menu.end() ? kEmpty : it->second, maxCal));
-  }
-
-  std::vector<double> F = tables[0].frontier();
-  std::vector<std::vector<int>> splits(tables.size());
-  for (size_t m = 1; m < tables.size(); ++m)
-    F = convolve(F, tables[m].frontier(), splits[m], maxCal);
-
+// Pick the daily calorie total with the lowest cost.
+int bestTarget(const std::vector<double> &F, const Profile &profile) {
   int target = 0;
   double bestCost = planCost(profile, F[0], 0);
-  for (int c = 1; c <= maxCal; ++c) {
+  for (int c = 1; c < static_cast<int>(F.size()); ++c) {
     double cost = planCost(profile, F[c], c);
     if (cost < bestCost - kEps) {
       bestCost = cost;
       target = c;
     }
   }
-  bool reached = F[target] >= profile.remainingProteinTarget - kEps;
+  return target;
+}
 
-  std::vector<int> budget(tables.size(), 0);
+// Undo combineMeals: how many calories does each meal get?
+std::vector<int> splitBudget(const std::vector<std::vector<int>> &splits,
+                             int target) {
+  std::vector<int> budget(splits.size(), 0);
   int c = target;
-  for (size_t m = tables.size() - 1; m >= 1; --m) {
+  for (size_t m = splits.size() - 1; m >= 1; --m) {
     int upTo = splits[m][c];
     budget[m] = c - upTo;
     c = upTo;
   }
   budget[0] = c;
+  return budget;
+}
 
-  DayPlan plan;
-  plan.court = court;
-  plan.reached = reached;
-  for (size_t m = 0; m < tables.size(); ++m) {
-    plan.meals[meals[m]] = backtrackMeal(tables[m], budget[m]);
-    if (!plan.meals[meals[m]].empty())
-      plan.mealCourts[meals[m]] = court;
-    for (const auto &[item, s] : plan.meals[meals[m]]) {
-      plan.protein += item.protein * s;
-      plan.calories += item.calories * s;
+void totalUp(DayPlan &plan, const std::vector<std::string> &meals,
+             const Profile &profile) {
+  for (const std::string &meal : meals) {
+    for (const auto &[item, n] : plan.meals[meal]) {
+      plan.protein += item.protein * n;
+      plan.calories += item.calories * n;
     }
   }
   plan.cost = planCost(profile, plan.protein, plan.calories);
+}
+
+// Best day if every meal has to come from this one court.
+DayPlan planCourt(const std::string &court, const CourtMenu &menu,
+                  const std::vector<std::string> &meals,
+                  const Profile &profile) {
+  const int maxCal = profile.maxCalories();
+
+  std::vector<MealTable> tables;
+  std::vector<std::vector<double>> frontiers;
+  for (const std::string &meal : meals) {
+    auto it = menu.find(meal);
+    tables.push_back(
+        solveMeal(it == menu.end() ? kNoItems : it->second, maxCal));
+    frontiers.push_back(tables.back().frontier());
+  }
+
+  std::vector<std::vector<int>> splits;
+  std::vector<double> F = combineMeals(frontiers, splits, maxCal);
+  int target = bestTarget(F, profile);
+  std::vector<int> budget = splitBudget(splits, target);
+
+  DayPlan plan;
+  plan.court = court;
+  plan.reached = F[target] >= profile.remainingProteinTarget - kEps;
+  for (size_t m = 0; m < meals.size(); ++m) {
+    plan.meals[meals[m]] = backtrackMeal(tables[m], budget[m]);
+    if (!plan.meals[meals[m]].empty())
+      plan.mealCourts[meals[m]] = court;
+  }
+  totalUp(plan, meals, profile);
   return plan;
 }
 
@@ -182,7 +225,7 @@ bool better(const DayPlan &a, const DayPlan &b) {
   return a.calories < b.calories;
 }
 
-}
+} // namespace
 
 std::optional<DayPlan> planBestCourt(const CourtMenus &courts,
                                      const std::vector<std::string> &meals,
@@ -199,6 +242,7 @@ std::optional<DayPlan> planBestCourt(const CourtMenus &courts,
   return best;
 }
 
+// Like planBestCourt, but each meal can come from a different court.
 std::optional<DayPlan> planOptimalDay(const CourtMenus &courts,
                                       const std::vector<std::string> &meals,
                                       const Profile &profile) {
@@ -206,118 +250,82 @@ std::optional<DayPlan> planOptimalDay(const CourtMenus &courts,
     return std::nullopt;
 
   const int maxCal = profile.maxCalories();
-  static const std::vector<PlanItem> kEmpty;
 
   struct Option {
     std::string court;
     MealTable table;
   };
 
-  std::vector<std::vector<Option>> mealOptions(meals.size());
-  std::vector<std::vector<double>> combinedFrontiers(meals.size());
-  std::vector<std::vector<int>> chosenCourt(meals.size());
+  std::vector<std::vector<Option>> options(meals.size());
+  std::vector<std::vector<double>> frontiers(meals.size());
+  std::vector<std::vector<int>> chosen(meals.size());
 
   for (size_t m = 0; m < meals.size(); ++m) {
-    const std::string &meal = meals[m];
-    auto &options = mealOptions[m];
     for (const auto &[court, menu] : courts) {
-      auto it = menu.find(meal);
+      auto it = menu.find(meals[m]);
       if (it != menu.end() && !it->second.empty())
-        options.push_back({court, solveMeal(it->second, maxCal)});
+        options[m].push_back({court, solveMeal(it->second, maxCal)});
     }
-    if (options.empty())
-      options.push_back({"", solveMeal(kEmpty, maxCal)});
+    if (options[m].empty())
+      options[m].push_back({"", solveMeal(kNoItems, maxCal)});
 
-    std::vector<double> frontier(maxCal + 1, 0.0);
-    std::vector<int> courtIdx(maxCal + 1, 0);
-
+    // at each calorie budget, use whichever court gives the most protein
+    frontiers[m].assign(maxCal + 1, 0.0);
+    chosen[m].assign(maxCal + 1, 0);
     for (int c = 0; c <= maxCal; ++c) {
-      double bestP = -1.0;
-      int bestI = 0;
-      for (size_t i = 0; i < options.size(); ++i) {
-        double p = options[i].table.frontier()[c];
-        if (p > bestP) {
-          bestP = p;
-          bestI = static_cast<int>(i);
+      double bestProtein = -1.0;
+      for (size_t i = 0; i < options[m].size(); ++i) {
+        double p = options[m][i].table.frontier()[c];
+        if (p > bestProtein) {
+          bestProtein = p;
+          chosen[m][c] = static_cast<int>(i);
         }
       }
-      frontier[c] = bestP;
-      courtIdx[c] = bestI;
-    }
-
-    combinedFrontiers[m] = std::move(frontier);
-    chosenCourt[m] = std::move(courtIdx);
-  }
-
-  std::vector<double> F = combinedFrontiers[0];
-  std::vector<std::vector<int>> splits(meals.size());
-  for (size_t m = 1; m < meals.size(); ++m)
-    F = convolve(F, combinedFrontiers[m], splits[m], maxCal);
-
-  int target = 0;
-  double bestCost = planCost(profile, F[0], 0);
-  for (int c = 1; c <= maxCal; ++c) {
-    double cost = planCost(profile, F[c], c);
-    if (cost < bestCost - kEps) {
-      bestCost = cost;
-      target = c;
+      frontiers[m][c] = bestProtein;
     }
   }
 
-  bool reached = F[target] >= profile.remainingProteinTarget - kEps;
-
-  std::vector<int> budget(meals.size(), 0);
-  int c = target;
-  for (size_t m = meals.size() - 1; m >= 1; --m) {
-    int upTo = splits[m][c];
-    budget[m] = c - upTo;
-    c = upTo;
-  }
-  budget[0] = c;
+  std::vector<std::vector<int>> splits;
+  std::vector<double> F = combineMeals(frontiers, splits, maxCal);
+  int target = bestTarget(F, profile);
+  std::vector<int> budget = splitBudget(splits, target);
 
   DayPlan plan;
-  plan.reached = reached;
-  std::set<std::string> usedCourts;
+  plan.reached = F[target] >= profile.remainingProteinTarget - kEps;
 
+  std::set<std::string> usedCourts;
   for (size_t m = 0; m < meals.size(); ++m) {
-    int optIdx = chosenCourt[m][budget[m]];
-    const Option &opt = mealOptions[m][optIdx];
-    plan.meals[meals[m]] = backtrackMeal(opt.table, budget[m]);
-    if (!plan.meals[meals[m]].empty() && !opt.court.empty()) {
+    const Option &opt = options[m][chosen[m][budget[m]]];
+    Servings &servings = plan.meals[meals[m]];
+    servings = backtrackMeal(opt.table, budget[m]);
+    if (!servings.empty() && !opt.court.empty()) {
       plan.mealCourts[meals[m]] = opt.court;
       usedCourts.insert(opt.court);
     }
-    for (const auto &[item, s] : plan.meals[meals[m]]) {
-      plan.protein += item.protein * s;
-      plan.calories += item.calories * s;
-    }
   }
+  totalUp(plan, meals, profile);
 
-  if (usedCourts.size() == 1) {
+  if (usedCourts.size() == 1)
     plan.court = *usedCourts.begin();
-  } else if (usedCourts.size() > 1) {
+  else if (usedCourts.size() > 1)
     plan.court = "Multiple Courts";
-  } else {
+  else
     plan.court = "None";
-  }
 
-  plan.cost = planCost(profile, plan.protein, plan.calories);
   return plan;
 }
 
 void printPlan(std::ostream &os, const DayPlan &plan,
-               const std::vector<std::string> &meals,
-               const Profile &profile) {
-  os << "\n----- Plan: " << plan.court << " ("
-     << goalName(profile.goal) << ") -----\n";
+               const std::vector<std::string> &meals, const Profile &profile) {
+  os << "\n----- Plan: " << plan.court << " (" << goalName(profile.goal)
+     << ") -----\n";
 
   if (!profile.externalFoods.empty()) {
     os << "\n=== Logged External Foods ===\n";
-    for (const auto &item : profile.externalFoods) {
-      os << item.quantity << "x " << item.name << " ("
-         << item.protein * item.quantity << "g protein, "
-         << item.calories * item.quantity << " cal)\n";
-    }
+    for (const auto &food : profile.externalFoods)
+      os << food.quantity << "x " << food.name << " ("
+         << food.protein * food.quantity << "g protein, "
+         << food.calories * food.quantity << " cal)\n";
     os << "External Total: " << profile.externalProtein << "g protein, "
        << profile.externalCalories << " cal\n";
     os << "Remaining Dining Targets: " << profile.remainingProteinTarget
@@ -332,27 +340,26 @@ void printPlan(std::ostream &os, const DayPlan &plan,
     auto mit = plan.meals.find(meal);
     if (mit == plan.meals.end())
       continue;
-    const Servings &s = mit->second;
-    auto cit = plan.mealCourts.find(meal);
-    std::string courtName;
-    if (cit != plan.mealCourts.end() && !cit->second.empty())
-      courtName = " [" + cit->second + "]";
 
-    os << "\n=== " << meal << courtName << " ===\n";
-    if (s.empty())
+    std::string courtLabel;
+    auto cit = plan.mealCourts.find(meal);
+    if (cit != plan.mealCourts.end() && !cit->second.empty())
+      courtLabel = " [" + cit->second + "]";
+
+    os << "\n=== " << meal << courtLabel << " ===\n";
+    if (mit->second.empty())
       os << "(nothing)\n";
-    for (const auto &[item, n] : s)
-      os << n << "x " << item.name << " (" << item.protein * n
-         << "g protein, " << item.calories * n << " cal)\n";
+    for (const auto &[item, n] : mit->second)
+      os << n << "x " << item.name << " (" << item.protein * n << "g protein, "
+         << item.calories * n << " cal)\n";
   }
 
   os << "\nDining Total: " << plan.protein << "g protein, " << plan.calories
      << " cal\n";
-  if (!profile.externalFoods.empty()) {
+  if (!profile.externalFoods.empty())
     os << "Daily Total (including external): "
        << (plan.protein + profile.externalProtein) << "g protein, "
        << (plan.calories + profile.externalCalories) << " cal\n";
-  }
   os << "Daily Targets: " << profile.proteinTarget << "g protein, "
      << profile.calorieTarget << " cal\n";
 }
@@ -363,8 +370,7 @@ void printPlan(const DayPlan &plan, const std::vector<std::string> &meals,
 }
 
 void savePlan(const std::string &path, const DayPlan &plan,
-              const std::vector<std::string> &meals,
-              const Profile &profile) {
+              const std::vector<std::string> &meals, const Profile &profile) {
   std::ofstream out(path);
   if (out)
     printPlan(out, plan, meals, profile);

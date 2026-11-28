@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <iostream>
 
+// protein calories as a fraction of total calories
 double scoreFood(double protein, int calories) {
   return (protein * 4) / calories;
 }
@@ -27,15 +28,13 @@ const Nutrition &getNutrition(const std::string &itemId,
   try {
     nlohmann::json details = retrieveNutrition(itemId);
 
-    if (!details.is_discarded() && details.contains("Nutrition") &&
-        details["Nutrition"].is_array()) {
+    if (details.contains("Nutrition") && details["Nutrition"].is_array()) {
       for (const auto &nutrient : details["Nutrition"]) {
-        std::string nName = nutrient.value("Name", "");
-        if (nName == "Protein") {
+        std::string name = nutrient.value("Name", "");
+        if (name == "Protein")
           n.protein = nutrient.value("Value", 0.0);
-        } else if (nName == "Calories") {
+        else if (name == "Calories")
           n.calories = static_cast<int>(nutrient.value("Value", 0.0));
-        }
       }
 
       if (n.calories > 0 && n.protein >= kMinProtein) {
@@ -72,14 +71,13 @@ void collectItems(const nlohmann::json &j, const std::string &court,
         if (!item.value("NutritionReady", false))
           continue;
 
-        std::string itemId = item["ID"].get<std::string>();
-        std::string itemName = item["Name"].get<std::string>();
+        std::string id = item["ID"].get<std::string>();
+        std::string name = item["Name"].get<std::string>();
 
-        const Nutrition &n = getNutrition(itemId, itemName, cache);
-        if (!n.valid)
+        if (!getNutrition(id, name, cache).valid)
           continue;
 
-        auto &courts = menus[mealName][itemId];
+        auto &courts = menus[mealName][id];
         if (std::find(courts.begin(), courts.end(), court) == courts.end())
           courts.push_back(court);
       }
@@ -91,25 +89,20 @@ std::vector<std::string> getDiningCourts() {
   std::vector<std::string> courts;
   nlohmann::json locations = retrieveData();
 
-  if (locations.is_discarded() || !locations.contains("Location") ||
-      !locations["Location"].is_array())
+  if (!locations.contains("Location") || !locations["Location"].is_array())
     return courts;
 
-  for (const auto &loc : locations["Location"]) {
-    if (loc.value("Type", "") == "Dining Courts") {
+  for (const auto &loc : locations["Location"])
+    if (loc.value("Type", "") == "Dining Courts")
       courts.push_back(loc.value("Name", ""));
-    }
-  }
+
   return courts;
 }
 
 void fetchAll(NutritionCache &cache, MealMenus &menus) {
   for (const std::string &court : getDiningCourts()) {
     std::cerr << "Fetching " << court << "...\n";
-    nlohmann::json menu = retrieveData(court);
-    if (menu.is_discarded())
-      continue;
-    collectItems(menu, court, cache, menus);
+    collectItems(retrieveData(court), court, cache, menus);
   }
 }
 
@@ -129,16 +122,15 @@ void printSection(const std::string &meal, const MealMenus &menus,
   };
 
   std::vector<Row> rows;
-  for (const auto &[id, courts] : mit->second) {
+  for (const auto &[id, courts] : mit->second)
     rows.push_back({&cache.at(id), &courts});
-  }
 
-  size_t n = std::min(kTopN, rows.size());
+  size_t top = std::min(kTopN, rows.size());
   std::partial_sort(
-      rows.begin(), rows.begin() + n, rows.end(),
+      rows.begin(), rows.begin() + top, rows.end(),
       [](const Row &a, const Row &b) { return a.n->score > b.n->score; });
 
-  for (size_t i = 0; i < n; ++i) {
+  for (size_t i = 0; i < top; ++i) {
     const Nutrition &f = *rows[i].n;
     std::cout << i + 1 << ". " << f.name << " [";
     for (size_t c = 0; c < rows[i].courts->size(); ++c)

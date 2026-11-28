@@ -2,29 +2,27 @@
 #include <ctime>
 #include <curl/curl.h>
 #include <iostream>
-#include <nlohmann/json.hpp>
 
-static size_t WriteCallback(void *contents, size_t size, size_t nmemb,
-                            void *userp) {
-  size_t totalSize = size * nmemb;
-  static_cast<std::string *>(userp)->append(static_cast<char *>(contents),
-                                            totalSize);
-  return totalSize;
+static const std::string kBaseUrl = "https://api.hfs.purdue.edu/menus/v2/";
+
+static size_t writeCallback(void *data, size_t size, size_t count, void *out) {
+  static_cast<std::string *>(out)->append(static_cast<char *>(data),
+                                          size * count);
+  return size * count;
 }
 
 static std::string httpGet(const std::string &url) {
   CURL *curl = curl_easy_init();
-  std::string readBuffer;
-
   if (!curl) {
-    std::cerr << "Failed to initialize curl handle\n";
+    std::cerr << "curl init failed\n";
     return "";
   }
 
+  std::string body;
   curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
   curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-  curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteCallback);
-  curl_easy_setopt(curl, CURLOPT_WRITEDATA, &readBuffer);
+  curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeCallback);
+  curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
   curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
 
   CURLcode res = curl_easy_perform(curl);
@@ -35,38 +33,27 @@ static std::string httpGet(const std::string &url) {
               << "\n";
     return "";
   }
-
-  return readBuffer;
+  return body;
 }
 
-nlohmann::json retrieveData() {
-  std::string response =
-      httpGet("https://api.hfs.purdue.edu/menus/v2/locations/");
-  if (response.empty())
+// A failed request gives an empty object; bad JSON gives a "discarded" value.
+static nlohmann::json getJson(const std::string &url) {
+  std::string body = httpGet(url);
+  if (body.empty())
     return nlohmann::json::object();
-  return nlohmann::json::parse(response, nullptr, false);
+  return nlohmann::json::parse(body, nullptr, false);
 }
+
+nlohmann::json retrieveData() { return getJson(kBaseUrl + "locations/"); }
 
 nlohmann::json retrieveData(const std::string &diningCourt) {
-  std::time_t t = std::time(nullptr);
-  std::tm *local_time = std::localtime(&t);
+  std::time_t now = std::time(nullptr);
+  char date[11];
+  std::strftime(date, sizeof(date), "%Y-%m-%d", std::localtime(&now));
 
-  char dateBuffer[11];
-  std::strftime(dateBuffer, sizeof(dateBuffer), "%Y-%m-%d", local_time);
-
-  std::string url = "https://api.hfs.purdue.edu/menus/v2/locations/" +
-                    diningCourt + "/" + dateBuffer;
-
-  std::string response = httpGet(url);
-  if (response.empty())
-    return nlohmann::json::object();
-  return nlohmann::json::parse(response, nullptr, false);
+  return getJson(kBaseUrl + "locations/" + diningCourt + "/" + date);
 }
 
 nlohmann::json retrieveNutrition(const std::string &itemID) {
-  std::string url = "https://api.hfs.purdue.edu/menus/v2/items/" + itemID;
-  std::string response = httpGet(url);
-  if (response.empty())
-    return nlohmann::json::object();
-  return nlohmann::json::parse(response, nullptr, false);
+  return getJson(kBaseUrl + "items/" + itemID);
 }
