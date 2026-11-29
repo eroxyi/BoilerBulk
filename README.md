@@ -199,7 +199,7 @@ BoilerBulk can automatically send your generated daily meal plan straight to you
 
 ## Demo
 
-- **Video Walkthrough**: [BoilerBulk Walkthrough Demo](https://youtu.be/placeholder) *(Replace with unlisted YouTube link)*
+- **Video Walkthrough**: [BoilerBulk Walkthrough Demo](https://youtu.be/lwcIbyufMXU) 
 
 ## Privacy & License
 

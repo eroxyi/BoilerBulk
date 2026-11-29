@@ -25,7 +25,7 @@ fi
 TOPIC="${TOPIC:-${BOILERBULK_NTFY_TOPIC:-boilerbulk_eroxyi}}"
 
 echo "sending to ntfy.sh/$TOPIC"
-if curl -sf -H "Title: BoilerBulk Daily Plan" -H "Tags: bento,muscle" \
+if curl -sf -H "Title: BoilerBulk Daily Plan" \
     --data-binary @"$PLAN" "https://ntfy.sh/$TOPIC" >/dev/null; then
     echo "sent"
 else

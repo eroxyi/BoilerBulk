@@ -45,7 +45,6 @@ echo "Sending daily meal plan to phone topic: $TOPIC..."
 # Send via ntfy.sh messaging endpoint
 if curl -s -f \
     -H "Title: BoilerBulk Daily Plan" \
-    -H "Tags: bento,muscle" \
     --data-binary @"$PLAN_FILE" \
     "https://ntfy.sh/$TOPIC" >/dev/null 2>&1; then
     echo "Successfully sent daily meal plan to https://ntfy.sh/$TOPIC"
