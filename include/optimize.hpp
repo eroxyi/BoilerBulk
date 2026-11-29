@@ -50,25 +50,27 @@ struct Profile {
   double proteinTarget = 0.0;
   std::string ntfyTopic;
 
-  // what's been eaten outside the dining courts, and what's left for them
+  // tracking off-campus food lets the knapsack solver optimize only the remaining nutritional deficit
   int externalCalories = 0;
   double externalProtein = 0.0;
   int remainingCalorieTarget = 0;
   double remainingProteinTarget = 0.0;
   std::vector<ExternalFood> externalFoods;
 
-  static double kcalPerKg(Goal g) {
-    if (g == Goal::Cut)
+  // cutting uses fewer calories to maintain a deficit; bulking uses surplus calories to support hypertrophy
+  static double kcalPerKg(Goal selectedGoal) {
+    if (selectedGoal == Goal::Cut)
       return 27.0;
-    if (g == Goal::Bulk)
+    if (selectedGoal == Goal::Bulk)
       return 38.0;
     return 33.0;
   }
 
-  static double proteinPerKg(Goal g) {
-    if (g == Goal::Cut)
+  // cutting demands higher protein per kg (2.2g) to protect lean muscle tissue from catabolism in a deficit
+  static double proteinPerKg(Goal selectedGoal) {
+    if (selectedGoal == Goal::Cut)
       return 2.2;
-    if (g == Goal::Bulk)
+    if (selectedGoal == Goal::Bulk)
       return 2.0;
     return 1.8;
   }
@@ -85,20 +87,20 @@ struct Profile {
     recalculateRemaining();
   }
 
-  // Fill in any missing targets from weight and goal. Returns false if there
-  // isn't enough info to do that.
+  // infers calorie and protein targets from body weight if not manually overridden
   bool resolve() {
     if ((calorieTarget <= 0 || proteinTarget <= 0.0) && weightKg <= 0.0)
       return false;
     if (calorieTarget <= 0)
-      calorieTarget = static_cast<int>(std::lround(kcalPerKg(goal) * weightKg));
+      calorieTarget =
+          static_cast<int>(std::lround(kcalPerKg(goal) * weightKg));
     if (proteinTarget <= 0.0)
       proteinTarget = proteinPerKg(goal) * weightKg;
     recalculateRemaining();
     return true;
   }
 
-  // Upper bound on the daily calories the planner will consider.
+  // 25% headroom lets the knapsack solver consider slightly higher-calorie options if they provide crucial protein
   int maxCalories() const {
     int byWeight = weightKg > 0.0
                        ? static_cast<int>(std::ceil(kCaloriesPerKg * weightKg))
@@ -109,19 +111,15 @@ struct Profile {
   }
 };
 
-std::optional<DayPlan> planBestCourt(const CourtMenus &courts,
-                                     const std::vector<std::string> &meals,
-                                     const Profile &profile);
-
 std::optional<DayPlan> planOptimalDay(const CourtMenus &courts,
                                       const std::vector<std::string> &meals,
                                       const Profile &profile);
 
-void printPlan(std::ostream &os, const DayPlan &plan,
+void printPlan(std::ostream &outStream, const DayPlan &plan,
                const std::vector<std::string> &meals, const Profile &profile);
 
 void printPlan(const DayPlan &plan, const std::vector<std::string> &meals,
                const Profile &profile);
 
-void savePlan(const std::string &path, const DayPlan &plan,
+void savePlan(const std::string &filePath, const DayPlan &plan,
               const std::vector<std::string> &meals, const Profile &profile);

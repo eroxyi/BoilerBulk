@@ -14,46 +14,58 @@ static size_t writeCallback(void *data, size_t size, size_t count, void *out) {
 static std::string httpGet(const std::string &url) {
   CURL *curl = curl_easy_init();
   if (!curl) {
-    std::cerr << "curl init failed\n";
+    std::cerr << "curl initialization failed\n";
     return "";
   }
 
-  std::string body;
+  std::string responseBody;
   curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
   curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeCallback);
-  curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
+  curl_easy_setopt(curl, CURLOPT_WRITEDATA, &responseBody);
+  // purdue's api can be slow during morning menu refreshes; 10s prevents hanging cron jobs indefinitely
   curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
+  // catch http errors like 404 or 500 right away so we don't try parsing html error pages as json
+  curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
 
-  CURLcode res = curl_easy_perform(curl);
+  CURLcode result = curl_easy_perform(curl);
   curl_easy_cleanup(curl);
 
-  if (res != CURLE_OK) {
-    std::cerr << "curl error for " << url << ": " << curl_easy_strerror(res)
-              << "\n";
+  if (result != CURLE_OK) {
+    std::cerr << "network request failed for " << url << ": "
+              << curl_easy_strerror(result) << "\n";
     return "";
   }
-  return body;
+  return responseBody;
 }
 
-// a failed request gives an empty object; bad JSON gives a "discarded" value.
+// returning an empty json object on network or parse failure lets callers query keys safely without exceptions
 static nlohmann::json getJson(const std::string &url) {
-  std::string body = httpGet(url);
-  if (body.empty())
+  std::string responseBody = httpGet(url);
+  if (responseBody.empty())
     return nlohmann::json::object();
-  return nlohmann::json::parse(body, nullptr, false);
+
+  nlohmann::json parsedJson =
+      nlohmann::json::parse(responseBody, nullptr, false);
+  if (parsedJson.is_discarded()) {
+    std::cerr << "failed to parse json response from " << url << "\n";
+    return nlohmann::json::object();
+  }
+  return parsedJson;
 }
 
 nlohmann::json retrieveData() { return getJson(kBaseUrl + "locations/"); }
 
 nlohmann::json retrieveData(const std::string &diningCourt) {
   std::time_t now = std::time(nullptr);
-  char date[11];
-  std::strftime(date, sizeof(date), "%Y-%m-%d", std::localtime(&now));
+  char dateBuffer[11];
+  // the purdue menu api expects dates in yyyy-mm-dd format
+  std::strftime(dateBuffer, sizeof(dateBuffer), "%Y-%m-%d",
+                std::localtime(&now));
 
-  return getJson(kBaseUrl + "locations/" + diningCourt + "/" + date);
+  return getJson(kBaseUrl + "locations/" + diningCourt + "/" + dateBuffer);
 }
 
-nlohmann::json retrieveNutrition(const std::string &itemID) {
-  return getJson(kBaseUrl + "items/" + itemID);
+nlohmann::json retrieveNutrition(const std::string &itemId) {
+  return getJson(kBaseUrl + "items/" + itemId);
 }

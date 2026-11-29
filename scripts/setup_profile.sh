@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# Creates the BoilerBulk profile (weight, goal, targets) and an optional
-# list of external foods you've eaten outside the dining hall.
+# interactive setup wizard to configure body weight, training goal, and optional external foods
 
 set -e
 
 DIR="${XDG_CONFIG_HOME:-$HOME/.config}/dining-planner"
 OUT="$DIR/profile.json"
 FOOD_OUT="$DIR/external_food.json"
-num='^[0-9]+([.][0-9]+)?$'
+number_regex='^[0-9]+([.][0-9]+)?$'
 
-read -r -p "Weight in kg: " kg
-[[ $kg =~ $num ]] || { echo "weight must be a number" >&2; exit 1; }
+read -r -p "Weight in kg: " weight_kg
+[[ $weight_kg =~ $number_regex ]] || { echo "weight must be a number" >&2; exit 1; }
 
 read -r -p "Goal (cut/maintain/bulk): " goal
 goal=$(echo "$goal" | tr '[:upper:]' '[:lower:]')
 
-# kcal and grams of protein per kg of body weight
+# energy and protein multipliers per kg of body mass:
+# cutting targets higher protein (2.2g/kg) to protect muscle during a deficit; bulking provides calorie surplus (38 kcal/kg)
 case "$goal" in
     cut)      kcal_per_kg=27; prot_per_kg=2.2 ;;
     maintain) kcal_per_kg=33; prot_per_kg=1.8 ;;
@@ -23,50 +23,38 @@ case "$goal" in
     *) echo "goal has to be cut, maintain, or bulk" >&2; exit 1 ;;
 esac
 
-read -r -p "Phone notification topic for ntfy.sh (optional, press Enter to skip): " topic
+read -r -p "Phone notification topic for ntfy.sh [boilerbulk_eroxyi]: " topic
+topic=${topic:-boilerbulk_eroxyi}
 
-cals=$(awk "BEGIN { printf \"%d\", $kg * $kcal_per_kg + 0.5 }")
-protein=$(awk "BEGIN { printf \"%.1f\", $kg * $prot_per_kg }")
+calorie_target=$(awk "BEGIN { printf \"%d\", $weight_kg * $kcal_per_kg + 0.5 }")
+protein_target=$(awk "BEGIN { printf \"%.1f\", $weight_kg * $prot_per_kg }")
 
 mkdir -p "$DIR"
-if [ -n "$topic" ]; then
 cat > "$OUT" <<EOF
 {
-  "weight_kg": $kg,
+  "weight_kg": $weight_kg,
   "goal": "$goal",
-  "calorie_target": $cals,
-  "protein_target": $protein,
+  "calorie_target": $calorie_target,
+  "protein_target": $protein_target,
   "ntfy_topic": "$topic"
 }
 EOF
-else
-cat > "$OUT" <<EOF
-{
-  "weight_kg": $kg,
-  "goal": "$goal",
-  "calorie_target": $cals,
-  "protein_target": $protein
-}
-EOF
-fi
 
 echo "saved to $OUT"
 cat "$OUT"
 
-# --- external foods ---
-# Each food is one line in the file, so we can read old ones back with grep.
-
-lines=()
+# storing each food as an individual line in the array allows lightweight parsing with standard tools like grep and sed
+food_lines=()
 
 write_foods() {
     {
         echo '{'
         echo '  "foods": ['
-        last=$(( ${#lines[@]} - 1 ))
-        for i in "${!lines[@]}"; do
-            sep=","
-            [ "$i" -eq "$last" ] && sep=""
-            echo "${lines[$i]}$sep"
+        last_index=$(( ${#food_lines[@]} - 1 ))
+        for idx in "${!food_lines[@]}"; do
+            separator=","
+            [ "$idx" -eq "$last_index" ] && separator=""
+            echo "${food_lines[$idx]}$separator"
         done
         echo '  ]'
         echo '}'
@@ -74,41 +62,41 @@ write_foods() {
 }
 
 echo ""
-read -r -p "Log any external foods? (y/n): " ans
+read -r -p "Log any external foods? (y/n): " want_external_foods
 
-if [[ $ans =~ ^[Yy] ]]; then
-    keep=n
+if [[ $want_external_foods =~ ^[Yy] ]]; then
+    keep_existing=n
     if [ -f "$FOOD_OUT" ]; then
         cat "$FOOD_OUT"
-        read -r -p "Keep these? (y/n): " keep
+        read -r -p "Keep these? (y/n): " keep_existing
     fi
 
-    if [[ $keep =~ ^[Yy] ]]; then
+    if [[ $keep_existing =~ ^[Yy] ]]; then
         while IFS= read -r line; do
-            lines+=("$line")
+            food_lines+=("$line")
         done < <(grep '^    {' "$FOOD_OUT" | sed 's/,$//')
     fi
 
     while true; do
-        read -r -p "Food name (blank to finish): " name
-        [ -z "$name" ] && break
+        read -r -p "Food name (blank to finish): " food_name
+        [ -z "$food_name" ] && break
 
-        read -r -p "Calories: " c
-        [[ $c =~ $num ]] || { echo "calories must be a number" >&2; exit 1; }
+        read -r -p "Calories: " calories_input
+        [[ $calories_input =~ $number_regex ]] || { echo "calories must be a number" >&2; exit 1; }
 
-        read -r -p "Protein in grams: " p
-        [[ $p =~ $num ]] || { echo "protein must be a number" >&2; exit 1; }
+        read -r -p "Protein in grams: " protein_input
+        [[ $protein_input =~ $number_regex ]] || { echo "protein must be a number" >&2; exit 1; }
 
-        read -r -p "Quantity [1]: " q
-        q=${q:-1}
-        [[ $q =~ ^[1-9][0-9]*$ ]] || { echo "quantity must be a whole number" >&2; exit 1; }
+        read -r -p "Quantity [1]: " quantity_input
+        quantity_input=${quantity_input:-1}
+        [[ $quantity_input =~ ^[1-9][0-9]*$ ]] || { echo "quantity must be a whole number" >&2; exit 1; }
 
-        # escape backslashes and quotes so the JSON stays valid
-        esc=${name//\\/\\\\}
-        esc=${esc//\"/\\\"}
-        c=$(awk "BEGIN { printf \"%d\", $c + 0.5 }")
+        # escape backslashes and double quotes so custom food titles do not invalidate the json structure
+        escaped_name=${food_name//\\/\\\\}
+        escaped_name=${escaped_name//\"/\\\"}
+        calories_input=$(awk "BEGIN { printf \"%d\", $calories_input + 0.5 }")
 
-        lines+=("    {\"name\": \"$esc\", \"calories\": $c, \"protein_g\": $p, \"quantity\": $q}")
+        food_lines+=("    {\"name\": \"$escaped_name\", \"calories\": $calories_input, \"protein_g\": $protein_input, \"quantity\": $quantity_input}")
     done
 
     write_foods
@@ -116,5 +104,5 @@ if [[ $ans =~ ^[Yy] ]]; then
     cat "$FOOD_OUT"
 fi
 
-# the planner expects the file to exist
+# initialize empty foods json if none exists so the planner has a consistent file to read
 [ -f "$FOOD_OUT" ] || write_foods

@@ -1,33 +1,47 @@
 #!/usr/bin/env bash
-# sends the daily plan to your phone through ntfy.sh.
-# Usage: ./notify.sh [plan_file] [topic]
-
 set -e
 
-DIR="$(cd "$(dirname "$0")/.." && pwd)"
-PLAN="${1:-$DIR/output/daily_plan.txt}"
-TOPIC="$2"
+# cron runs with a stripped-down path; export standard bin directories so cmake and curl are always discovered
+export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
 
-if [ ! -f "$PLAN" ]; then
-    echo "no plan at $PLAN, run BoilerBulk first" >&2
+cd "$(dirname "$0")/.."
+mkdir -p output
+LOG="output/cron.log"
+
+log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$LOG"; }
+
+find_binary() {
+    if [ -x "build/BoilerBulk" ]; then
+        echo "build/BoilerBulk"
+    fi
+}
+
+binary_path=$(find_binary)
+
+# automatically compile if binary is missing so a fresh clone works in cron without manual setup
+if [ -z "$binary_path" ]; then
+    log "no binary found, compiling boilerbulk..."
+    cmake -S . -B build >> "$LOG" 2>&1
+    cmake --build build >> "$LOG" 2>&1
+    binary_path=$(find_binary)
+fi
+
+if [ -z "$binary_path" ]; then
+    log "build failed, giving up"
     exit 1
 fi
 
-# topic: argument, then "ntfy_topic" in profile.json, then env var, then default
-if [ -z "$TOPIC" ]; then
-    for f in "${XDG_CONFIG_HOME:-$HOME/.config}/dining-planner/profile.json" "$DIR/data/profile.json"; do
-        if [ -f "$f" ]; then
-            TOPIC=$(sed -nE 's/.*"ntfy_topic"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' "$f" | head -n1)
-            [ -n "$TOPIC" ] && break
-        fi
-    done
-fi
-TOPIC="${TOPIC:-${BOILERBULK_NTFY_TOPIC:-boilerbulk_eroxyi}}"
-
-echo "sending to ntfy.sh/$TOPIC"
-if curl -sf -H "Title: BoilerBulk Daily Plan" \
-    --data-binary @"$PLAN" "https://ntfy.sh/$TOPIC" >/dev/null; then
-    echo "sent"
+log "running $binary_path"
+if "$binary_path" "$@" >> "$LOG" 2>&1; then
+    log "plan generated successfully"
+    # only push notification if the output plan actually exists
+    if [ -f "output/daily_plan.txt" ]; then
+        log "dispatching morning notification to phone"
+        ./scripts/notify.sh output/daily_plan.txt >> "$LOG" 2>&1 || true
+    fi
+    log "done"
 else
-    echo "failed to send (offline?)" >&2
+    exit_code=$?
+    log "failed with exit code $exit_code"
+    exit $exit_code
 fi

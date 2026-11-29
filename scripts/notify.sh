@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Sends the generated BoilerBulk meal plan to the user's phone via ntfy.sh
-# Requires no accounts or API keys.
+# sends generated daily meal plans straight to the user's phone via ntfy.sh without requiring accounts or api keys
 
 set -e
 
@@ -14,14 +13,12 @@ if [ ! -f "$PLAN_FILE" ]; then
     exit 1
 fi
 
-# Determine ntfy topic: 1) command-line arg, 2) env var, 3) profile.json
+DEFAULT_TOPIC="boilerbulk_eroxyi"
+
+# topic resolution priority: command-line arg -> profile.json setting -> env var -> dedicated default topic
 TOPIC="$2"
 if [ -z "$TOPIC" ]; then
-    TOPIC="$BOILERBULK_NTFY_TOPIC"
-fi
-
-if [ -z "$TOPIC" ]; then
-    # Look for ntfy_topic in user's profile
+    # check xdg config first, then project data directory
     CONF=""
     if [ -f "$XDG_PROFILE" ]; then
         CONF="$XDG_PROFILE"
@@ -35,16 +32,19 @@ if [ -z "$TOPIC" ]; then
 fi
 
 if [ -z "$TOPIC" ]; then
-    echo "No notification topic set. Skipping phone notification."
-    echo "Tip: Set 'ntfy_topic' in profile.json or set BOILERBULK_NTFY_TOPIC to receive phone alerts."
-    exit 0
+    TOPIC="$BOILERBULK_NTFY_TOPIC"
+fi
+
+if [ -z "$TOPIC" ]; then
+    TOPIC="$DEFAULT_TOPIC"
 fi
 
 echo "Sending daily meal plan to phone topic: $TOPIC..."
 
-# Send via ntfy.sh messaging endpoint
+# quiet curl with fail-on-error (-s -f) prevents spewing html into logs if network is temporarily unreachable
 if curl -s -f \
     -H "Title: BoilerBulk Daily Plan" \
+    -H "Tags: bento,muscle" \
     --data-binary @"$PLAN_FILE" \
     "https://ntfy.sh/$TOPIC" >/dev/null 2>&1; then
     echo "Successfully sent daily meal plan to https://ntfy.sh/$TOPIC"
