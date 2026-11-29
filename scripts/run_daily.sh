@@ -1,40 +1,33 @@
 #!/usr/bin/env bash
+# sends the daily plan to your phone through ntfy.sh.
+# Usage: ./notify.sh [plan_file] [topic]
+
 set -e
 
-# cron's PATH is tiny, so cmake can't be found without this
-export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+PLAN="${1:-$DIR/output/daily_plan.txt}"
+TOPIC="$2"
 
-cd "$(dirname "$0")/.."
-mkdir -p output
-LOG=output/cron.log
-
-log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$LOG"; }
-
-find_bin() {
-    if [ -x "build/BoilerBulk" ]; then
-        echo "build/BoilerBulk"
-    fi
-}
-
-bin=$(find_bin)
-
-if [ -z "$bin" ]; then
-    log "no binary, trying to build"
-    cmake -S . -B build >> "$LOG" 2>&1
-    cmake --build build >> "$LOG" 2>&1
-    bin=$(find_bin)
-fi
-
-if [ -z "$bin" ]; then
-    log "build failed, giving up"
+if [ ! -f "$PLAN" ]; then
+    echo "no plan at $PLAN, run BoilerBulk first" >&2
     exit 1
 fi
 
-log "running $bin"
-if "$bin" "$@" >> "$LOG" 2>&1; then
-    log "done"
+# topic: argument, then "ntfy_topic" in profile.json, then env var, then default
+if [ -z "$TOPIC" ]; then
+    for f in "${XDG_CONFIG_HOME:-$HOME/.config}/dining-planner/profile.json" "$DIR/data/profile.json"; do
+        if [ -f "$f" ]; then
+            TOPIC=$(sed -nE 's/.*"ntfy_topic"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' "$f" | head -n1)
+            [ -n "$TOPIC" ] && break
+        fi
+    done
+fi
+TOPIC="${TOPIC:-${BOILERBULK_NTFY_TOPIC:-boilerbulk_eroxyi}}"
+
+echo "sending to ntfy.sh/$TOPIC"
+if curl -sf -H "Title: BoilerBulk Daily Plan" -H "Tags: bento,muscle" \
+    --data-binary @"$PLAN" "https://ntfy.sh/$TOPIC" >/dev/null; then
+    echo "sent"
 else
-    code=$?
-    log "failed with exit code $code"
-    exit $code
+    echo "failed to send (offline?)" >&2
 fi
