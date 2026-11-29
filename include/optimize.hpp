@@ -26,6 +26,7 @@ struct DayPlan {
   double protein = 0.0;
   int calories = 0;
   double cost = 0.0;
+  int flexCalories = 0;
   std::map<std::string, Servings> meals;
 };
 

@@ -10,10 +10,10 @@ namespace {
 constexpr int kMaxServings = 4;
 constexpr double kEps = 1e-9;
 
-// cost of each missing gram of protein vs. each calorie off target
-constexpr double kProteinWeight = 1.0;
-constexpr double kCalorieWeight = 0.1;
-constexpr double kMaintainBand = 0.05;
+// prioritize hitting protein, then keep dining calories low to leave flex room
+constexpr double kProteinWeight = 20.0;
+constexpr double kCalorieWeight = 0.005;
+constexpr double kExcessCalorieWeight = 5.0;
 
 const std::vector<PlanItem> kNoItems;
 
@@ -104,24 +104,13 @@ std::vector<double> convolve(const std::vector<double> &A,
   return R;
 }
 
-// How far calories are from where the goal wants them. Going over doesn't
-// count when bulking, going under doesn't count when cutting.
-double calorieDeviation(const Profile &p, int c) {
-  const double target = p.remainingCalorieTarget;
-  switch (p.goal) {
-  case Goal::Cut:
-    return std::max(0.0, c - target);
-  case Goal::Bulk:
-    return std::max(0.0, target - c);
-  case Goal::Maintain:
-    return std::max(0.0, std::abs(c - target) - kMaintainBand * target);
-  }
-  return 0.0;
-}
-
+// Score a plan: hit the protein target with minimal dining calories,
+// and penalize going over the daily calorie limit.
 double planCost(const Profile &p, double protein, int calories) {
-  return kProteinWeight * std::max(0.0, p.remainingProteinTarget - protein) +
-         kCalorieWeight * calorieDeviation(p, calories);
+  double missingProtein = std::max(0.0, p.remainingProteinTarget - protein);
+  double excessCalories = std::max(0, calories - p.remainingCalorieTarget);
+  return kProteinWeight * missingProtein + kCalorieWeight * calories +
+         kExcessCalorieWeight * excessCalories;
 }
 
 const char *goalName(Goal g) {
@@ -185,6 +174,8 @@ void totalUp(DayPlan &plan, const std::vector<std::string> &meals,
     }
   }
   plan.cost = planCost(profile, plan.protein, plan.calories);
+  plan.flexCalories =
+      std::max(0, profile.remainingCalorieTarget - plan.calories);
 }
 
 // Best day if every meal has to come from this one court.
@@ -362,6 +353,15 @@ void printPlan(std::ostream &os, const DayPlan &plan,
        << (plan.calories + profile.externalCalories) << " cal\n";
   os << "Daily Targets: " << profile.proteinTarget << "g protein, "
      << profile.calorieTarget << " cal\n";
+
+  int totalCalories = plan.calories + profile.externalCalories;
+  int flexCalories = profile.calorieTarget - totalCalories;
+  if (flexCalories > 0) {
+    os << "\nRemaining Flex Calories: " << flexCalories << " cal\n"
+       << "(use these for carbs, sides, or snacks as you like)\n";
+  } else if (flexCalories < 0) {
+    os << "\nCalories over target: " << -flexCalories << " cal\n";
+  }
 }
 
 void printPlan(const DayPlan &plan, const std::vector<std::string> &meals,

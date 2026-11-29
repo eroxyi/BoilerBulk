@@ -36,7 +36,7 @@ static std::string httpGet(const std::string &url) {
   return body;
 }
 
-// A failed request gives an empty object; bad JSON gives a "discarded" value.
+// a failed request gives an empty object; bad JSON gives a "discarded" value.
 static nlohmann::json getJson(const std::string &url) {
   std::string body = httpGet(url);
   if (body.empty())

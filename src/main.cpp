@@ -19,7 +19,7 @@ constexpr const char *kAppName = "dining-planner";
 constexpr const char *kConfigFile = "profile.json";
 constexpr const char *kExternalFoodFile = "external_food.json";
 
-// Look in $XDG_CONFIG_HOME, then ~/.config, then ./data. If nothing exists
+// look in $XDG_CONFIG_HOME, then ~/.config, then ./data. If nothing exists
 // yet, fall back to the bare filename in the current directory.
 fs::path findConfig(const char *file) {
   std::vector<fs::path> candidates;
@@ -84,7 +84,7 @@ void addFoods(const json &list, Profile &p) {
   }
 }
 
-// The file is either a bare list of foods or {"foods": [...]}.
+// the file is either a bare list of foods or {"foods": [...]}.
 bool loadExternalFoods(const fs::path &path, Profile &p) {
   std::ifstream in(path);
   if (!in)

@@ -10,6 +10,9 @@ Makefile
 *.so
 *.out
 
+compile_commands.json
+.clangd
+
 output/daily_plan.txt
 output/*.log
 
