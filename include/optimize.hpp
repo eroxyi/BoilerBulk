@@ -48,6 +48,7 @@ struct Profile {
   Goal goal = Goal::Maintain;
   int calorieTarget = 0;
   double proteinTarget = 0.0;
+  std::string ntfyTopic;
 
   // what's been eaten outside the dining courts, and what's left for them
   int externalCalories = 0;

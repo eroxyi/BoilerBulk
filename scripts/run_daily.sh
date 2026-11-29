@@ -32,6 +32,11 @@ fi
 
 log "running $bin"
 if "$bin" "$@" >> "$LOG" 2>&1; then
+    log "plan generated successfully"
+    if [ -f "output/daily_plan.txt" ]; then
+        log "dispatching morning notification"
+        ./scripts/notify.sh output/daily_plan.txt >> "$LOG" 2>&1 || true
+    fi
     log "done"
 else
     code=$?

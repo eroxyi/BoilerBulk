@@ -23,10 +23,23 @@ case "$goal" in
     *) echo "goal has to be cut, maintain, or bulk" >&2; exit 1 ;;
 esac
 
+read -r -p "Phone notification topic for ntfy.sh (optional, press Enter to skip): " topic
+
 cals=$(awk "BEGIN { printf \"%d\", $kg * $kcal_per_kg + 0.5 }")
 protein=$(awk "BEGIN { printf \"%.1f\", $kg * $prot_per_kg }")
 
 mkdir -p "$DIR"
+if [ -n "$topic" ]; then
+cat > "$OUT" <<EOF
+{
+  "weight_kg": $kg,
+  "goal": "$goal",
+  "calorie_target": $cals,
+  "protein_target": $protein,
+  "ntfy_topic": "$topic"
+}
+EOF
+else
 cat > "$OUT" <<EOF
 {
   "weight_kg": $kg,
@@ -35,6 +48,7 @@ cat > "$OUT" <<EOF
   "protein_target": $protein
 }
 EOF
+fi
 
 echo "saved to $OUT"
 cat "$OUT"

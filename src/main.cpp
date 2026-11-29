@@ -141,6 +141,9 @@ bool loadProfile(const fs::path &path, Profile &p) {
       p.proteinTarget = v.get<double>();
     } else if (key == "foods") {
       addFoods(v, p);
+    } else if (key == "ntfy_topic") {
+      if (v.is_string())
+        p.ntfyTopic = v.get<std::string>();
     } else {
       std::cerr << path.string() << ": ignoring unknown key \"" << key
                 << "\"\n";

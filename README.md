@@ -171,6 +171,19 @@ To have BoilerBulk run automatically every morning at 7:00 AM, install the daily
 
 The cron job runs `scripts/run_daily.sh` in the background, updating `output/daily_plan.txt` and logging results to `output/cron.log`.
 
+### Morning Phone Push Notifications (ntfy.sh)
+
+BoilerBulk can automatically send your generated daily meal plan straight to your phone every morning using the free, open-source [ntfy.sh](https://ntfy.sh) push notification service. No account, API keys, or third-party registration are required:
+
+1. Install the **ntfy** app on your phone (iOS or Android), or open a browser to `https://ntfy.sh/<your_topic>`.
+2. Subscribe to any unique topic name (e.g. `boilerbulk_eroxyi`).
+3. Set your topic during profile configuration (`./scripts/setup_profile.sh`), add `"ntfy_topic": "<your_topic>"` to `data/profile.json`, or set `export BOILERBULK_NTFY_TOPIC="<your_topic>"`.
+4. When `scripts/run_daily.sh` runs every morning, it will automatically publish your meal plan as a high-priority push notification. You can also trigger it manually at any time:
+
+```bash
+./scripts/notify.sh output/daily_plan.txt <your_topic>
+```
+
 ## Roadmap
 
 - [x] Integrate Purdue Dining API using `libcurl` to retrieve live locations, daily menus, and item nutrition.
@@ -180,8 +193,8 @@ The cron job runs `scripts/run_daily.sh` in the background, updating `output/dai
 - [x] Bounded knapsack DP optimization algorithm to select best items under calorie targets.
 - [x] Multi-court planning allowing different dining courts across breakfast, lunch, and dinner.
 - [x] Automated morning runner and cron setup (`scripts/run_daily.sh`, `scripts/setup_cron.sh`).
+- [x] Push notification service to send `output/daily_plan.txt` directly to user's phone via messaging API (ntfy.sh).
 - [ ] Schedule-aware dining court selection based on class locations and time gaps.
-- [ ] Push notification service to send `output/daily_plan.txt` directly to user's phone via messaging API.
 - [ ] Support selectable optimization modes (Balanced Convenience vs. Pure Protein Maximization).
 
 ## Demo
